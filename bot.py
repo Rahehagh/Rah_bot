@@ -33,8 +33,16 @@ SETTINGS_FILE = DATA_DIR / "bot_settings.json"
 def parse_admin_ids(raw_value):
     return {int(value.strip()) for value in raw_value.split(",") if value.strip().isdigit()}
 
-raw_admin_ids = first_env("ADMIN_IDS", "ADMIN_ID", "ADMIN_USER_ID")
-ADMIN_IDS = parse_admin_ids(raw_admin_ids)
+def load_admin_ids():
+    # Try the next alias if a higher-priority variable is empty or malformed.
+    for name in ("ADMIN_IDS", "ADMIN_ID", "ADMIN_USER_ID"):
+        parsed = parse_admin_ids(os.getenv(name, ""))
+        if parsed:
+            return parsed
+    return set()
+
+
+ADMIN_IDS = load_admin_ids()
 
 DEFAULT_SETTINGS = {
     "drafts_enabled": True,
