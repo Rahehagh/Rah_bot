@@ -12,18 +12,28 @@ from telegram.ext import (
     CommandHandler, ContextTypes,
 )
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-PORT = int(os.getenv("PORT", "10000"))
+def first_env(*names, default=""):
+    """Return the first non-empty environment value, in documented priority order."""
+    for name in names:
+        value = os.getenv(name)
+        if value is not None and value.strip():
+            return value.strip()
+    return default
+
+
+# Primary names are preferred; provider/legacy aliases are fallbacks.
+BOT_TOKEN = first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
+PORT = int(first_env("PORT", "WEB_PORT", default="10000"))
 INSTITUTE_NAME = "مؤسسه پژوهشی تحقیقاتی راه حق"
-CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
-DATA_DIR = Path(os.getenv("BOT_DATA_DIR", "."))
+CHANNEL_ID = first_env("CHANNEL_ID", "TELEGRAM_CHANNEL_ID")
+DATA_DIR = Path(first_env("BOT_DATA_DIR", "DATA_DIR", default="."))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = DATA_DIR / "bot_settings.json"
 
 def parse_admin_ids(raw_value):
     return {int(value.strip()) for value in raw_value.split(",") if value.strip().isdigit()}
 
-raw_admin_ids = os.getenv("ADMIN_IDS", "")
+raw_admin_ids = first_env("ADMIN_IDS", "ADMIN_ID", "ADMIN_USER_ID")
 ADMIN_IDS = parse_admin_ids(raw_admin_ids)
 
 DEFAULT_SETTINGS = {
@@ -329,9 +339,9 @@ async def verify_telegram_connection(application: Application) -> None:
 
 def build_application() -> Application:
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN is not configured.")
+        raise RuntimeError("Bot token missing: set BOT_TOKEN or TELEGRAM_BOT_TOKEN.")
     if not ADMIN_IDS:
-        raise RuntimeError("ADMIN_IDS is missing or invalid; add a numeric Telegram user ID.")
+        raise RuntimeError("Admin ID missing: set ADMIN_IDS, ADMIN_ID, or ADMIN_USER_ID.")
     application = ApplicationBuilder().token(BOT_TOKEN).post_init(verify_telegram_connection).build()
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
