@@ -73,7 +73,7 @@ jobs:
                   "id", "name", "type", "suspended", "suspenders", "region",
                   "createdAt", "updatedAt", "repo", "branch", "rootDir",
                   "buildCommand", "startCommand", "healthCheckPath",
-                  "autoDeployTrigger", "plan", "ownerId", "serviceDetails"
+                  "autoDeployTrigger", "plan", "ownerId"
               ]
               report["service"] = {k: service[k] for k in safe_fields if k in service}
           except Exception as exc:
@@ -110,8 +110,18 @@ jobs:
                           "hasValue": bool(value),
                           "isSecret": bool(obj.get("isSecret", False)),
                       })
-              expected = ["BOT_TOKEN", "ADMIN_IDS", "CHANNEL_ID", "PORT", "BOT_DATA_DIR"]
-              report["environment"]["missingExpectedKeys"] = [name for name in expected if name not in found]
+              expected_groups = {
+                  "telegram_token": ["BOT_TOKEN", "TELEGRAM_BOT_TOKEN"],
+                  "admin_ids": ["ADMIN_IDS", "ADMIN_ID", "ADMIN_USER_ID"],
+                  "channel": ["CHANNEL_ID", "TELEGRAM_CHANNEL_ID"],
+                  "port": ["PORT", "WEB_PORT"],
+                  "data_directory": ["BOT_DATA_DIR", "DATA_DIR"],
+              }
+              report["environment"]["missingExpectedKeys"] = [
+                  {"setting": setting, "acceptedNames": names}
+                  for setting, names in expected_groups.items()
+                  if not any(name in found for name in names)
+              ]
           except Exception as exc:
               report["errors"].append("environment variable names: " + str(exc))
 
