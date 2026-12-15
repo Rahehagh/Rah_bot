@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from bot import first_env, load_admin_ids, parse_admin_ids
+from bot import first_env, first_int_env, load_admin_ids, parse_admin_ids
 
 
 class AdminIdParsingTests(unittest.TestCase):
@@ -32,6 +32,14 @@ class EnvironmentFallbackTests(unittest.TestCase):
     def test_empty_primary_does_not_block_alias(self):
         with patch.dict(os.environ, {"BOT_TOKEN": "  ", "TELEGRAM_BOT_TOKEN": "backup"}, clear=True):
             self.assertEqual(first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN"), "backup")
+
+    def test_invalid_port_uses_next_alias(self):
+        with patch.dict(os.environ, {"PORT": "not-a-number", "WEB_PORT": "8080"}, clear=True):
+            self.assertEqual(first_int_env("PORT", "WEB_PORT", default=10000), 8080)
+
+    def test_invalid_ports_use_default(self):
+        with patch.dict(os.environ, {"PORT": "-1", "WEB_PORT": "0"}, clear=True):
+            self.assertEqual(first_int_env("PORT", "WEB_PORT", default=10000), 10000)
 
 
 if __name__ == "__main__":
