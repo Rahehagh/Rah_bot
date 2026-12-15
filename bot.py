@@ -1,37 +1,55 @@
+import json
 import logging
 import os
 from itertools import count
+from pathlib import Path
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
-    Application,
-    ApplicationBuilder,
-    CommandHandler,
-    ContextTypes,
+    Application, ApplicationBuilder, CallbackQueryHandler,
+    CommandHandler, ContextTypes,
 )
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 PORT = int(os.getenv("PORT", "10000"))
 INSTITUTE_NAME = "مؤسسه پژوهشی تحقیقاتی راه حق"
 CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
+DATA_DIR = Path(os.getenv("BOT_DATA_DIR", "."))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+SETTINGS_FILE = DATA_DIR / "bot_settings.json"
 
 raw_admin_ids = os.getenv("ADMIN_IDS", "")
-ADMIN_IDS = {
-    int(value.strip())
-    for value in raw_admin_ids.split(",")
-    if value.strip().isdigit()
+ADMIN_IDS = {int(v.strip()) for v in raw_admin_ids.split(",") if v.strip().isdigit()}
+
+DEFAULT_SETTINGS = {
+    "drafts_enabled": True,
+    "publishing_enabled": False,
+    "search_enabled": False,
+    "member_auto_reply": False,
+    "auto_publish": False,
 }
+settings = DEFAULT_SETTINGS.copy()
+try:
+    if SETTINGS_FILE.exists():
+        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        for key in ("drafts_enabled", "publishing_enabled", "search_enabled"):
+            if isinstance(saved.get(key), bool):
+                settings[key] = saved[key]
+except Exception:
+    logging.exception("Could not load settings; safe defaults will be used.")
+
+def save_settings():
+    SETTINGS_FILE.write_text(
+        json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
-
-# Drafts are deliberately kept in memory for this first, restricted release.
-# A restart clears pending drafts; nothing is published automatically.
 pending_drafts = {}
 draft_counter = count(1)
 
@@ -64,7 +82,6 @@ def is_admin(update: Update) -> bool:
 async def admin_only(update: Update) -> bool:
     if is_admin(update):
         return True
-    # Intentionally stay silent for non-admin users.
     logger.warning(
         "Unauthorized command attempt. user_id=%s",
         update.effective_user.id if update.effective_user else "unknown",
@@ -72,72 +89,154 @@ async def admin_only(update: Update) -> bool:
     return False
 
 
+def panel_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📊 وضعیت سامانه", callback_data="status"),
+         InlineKeyboardButton("⚙️ تنظیم قابلیت‌ها", callback_data="settings")],
+        [InlineKeyboardButton("📝 ثبت پیش‌نویس", callback_data="draft_help"),
+         InlineKeyboardButton("📂 پیش‌نویس‌های منتظر", callback_data="pending")],
+        [InlineKeyboardButton("🔎 جست‌وجو", callback_data="search_info"),
+         InlineKeyboardButton("❔ راهنما", callback_data="help")],
+    ])
+
+
+def settings_keyboard():
+    def mark(key):
+        return "روشن 🟢" if settings[key] else "خاموش ⚪"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"ثبت پیش‌نویس: {mark('drafts_enabled')}", callback_data="toggle:drafts_enabled")],
+        [InlineKeyboardButton(f"انتشار با تأیید مدیر: {mark('publishing_enabled')}", callback_data="toggle:publishing_enabled")],
+        [InlineKeyboardButton(f"موتور جست‌وجو: {mark('search_enabled')}", callback_data="toggle:search_enabled")],
+        [InlineKeyboardButton("⬅️ بازگشت به پنل", callback_data="home")],
+    ])
+
+
+def status_text():
+    channel = "تنظیم شده" if CHANNEL_ID else "تنظیم نشده"
+    return (
+        "📊 وضعیت مرکز کنترل راه حق\n\n"
+        "ربات: فعال (در صورت موفق بودن استقرار)\n"
+        f"مدیران مجاز: {len(ADMIN_IDS)}\n"
+        f"کانال انتشار: {channel}\n"
+        f"پیش‌نویس‌های در انتظار: {len(pending_drafts)}\n"
+        f"ثبت پیش‌نویس: {'روشن' if settings['drafts_enabled'] else 'خاموش'}\n"
+        f"انتشار پس از تأیید: {'روشن' if settings['publishing_enabled'] else 'خاموش'}\n"
+        "پاسخ‌گویی خودکار به اعضا: همیشه خاموش\n"
+        "انتشار خودکار: همیشه خاموش\n"
+        "توجه: پیش‌نویس‌ها فعلاً در حافظه‌اند و با راه‌اندازی مجدد پاک می‌شوند."
+    )
+
+
+async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    await message.reply_text(
+        f"سلام و درود به محضر یگانه خالق هستی\n\n"
+        f"مرکز کنترل مدیران {INSTITUTE_NAME}\n"
+        "برای مدیریت از دکمه‌های زیر استفاده کنید.",
+        reply_markup=panel_keyboard(),
+    )
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update):
         return
-    await update.effective_message.reply_text(
-        f"سلام و درود به محضر یگانه خالق هستی\n\n"
-        f"مرکز کنترل مدیران {INSTITUTE_NAME} فعال است.\n"
-        "برای مشاهده فرمان‌ها /panel را بفرستید."
-    )
+    await show_panel(update, context)
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update):
         return
-    await panel_command(update, context)
+    await show_panel(update, context)
 
 
 async def panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update):
         return
-    await update.effective_message.reply_text(
-        "مرکز کنترل مدیر راه حق\n\n"
-        "/status - وضعیت ربات و تنظیمات\n"
-        "/draft متن - ثبت پیش‌نویس برای بررسی\n"
-        "/pending - مشاهده پیش‌نویس‌های در انتظار\n"
-        "/approve شناسه - تأیید و انتشار پیش‌نویس\n"
-        "/cancel شناسه - لغو پیش‌نویس\n"
-        "/search عبارت - جست‌وجوی صریح مدیر (پس از اتصال موتور جست‌وجو)\n\n"
-        "هیچ پیام عادی اعضا پاسخ داده نمی‌شود و هیچ مطلبی خودکار منتشر نمی‌شود."
-    )
+    await show_panel(update, context)
 
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update):
         return
-    channel_status = "تنظیم شده" if CHANNEL_ID else "تنظیم نشده"
-    await update.effective_message.reply_text(
-        "وضعیت مرکز کنترل\n"
-        "ربات: در حال اجرا\n"
-        f"شناسه مدیران مجاز: {len(ADMIN_IDS)}\n"
-        f"کانال انتشار: {channel_status}\n"
-        f"پیش‌نویس‌های در انتظار: {len(pending_drafts)}\n"
-        "پاسخ‌گویی خودکار به اعضا: غیرفعال\n"
-        "انتشار خودکار: غیرفعال"
-    )
+    await update.effective_message.reply_text(status_text())
+
+
+async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query:
+        return
+    if query.from_user.id not in ADMIN_IDS:
+        await query.answer("دسترسی مجاز نیست.", show_alert=True)
+        return
+    await query.answer()
+    data = query.data or ""
+
+    if data == "home":
+        await query.edit_message_text("مرکز کنترل مدیران راه حق", reply_markup=panel_keyboard())
+    elif data == "status":
+        await query.edit_message_text(status_text(), reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("⬅️ بازگشت", callback_data="home")]]
+        ))
+    elif data == "settings":
+        await query.edit_message_text(
+            "تنظیم قابلیت‌های قابل کنترل از داخل تلگرام:\n"
+            "پاسخ خودکار اعضا و انتشار خودکار عمداً قابل فعال‌سازی نیستند.",
+            reply_markup=settings_keyboard(),
+        )
+    elif data.startswith("toggle:"):
+        key = data.split(":", 1)[1]
+        if key in ("drafts_enabled", "publishing_enabled", "search_enabled"):
+            settings[key] = not settings[key]
+            save_settings()
+            await query.edit_message_reply_markup(reply_markup=settings_keyboard())
+    elif data == "pending":
+        if not pending_drafts:
+            text = "در حال حاضر پیش‌نویس منتظر تأیید وجود ندارد."
+        else:
+            text = "\n".join(
+                ["پیش‌نویس‌های منتظر تأیید:"]
+                + [f"#{i}: {item['text'].replace(chr(10), ' ')[:150]}" for i, item in pending_drafts.items()]
+            )
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("⬅️ بازگشت", callback_data="home")]]
+        ))
+    elif data == "draft_help":
+        await query.edit_message_text(
+            "برای ثبت پیش‌نویس، دستور زیر را در همین گفت‌وگو بفرستید:\n"
+            "/draft متن مطلب\n\n"
+            "ثبت پیش‌نویس به معنی انتشار نیست.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت", callback_data="home")]])
+        )
+    elif data == "search_info":
+        await query.edit_message_text(
+            "موتور جست‌وجوی واقعی هنوز به ربات متصل نشده است. "
+            "روشن کردن این گزینه به‌تنهایی جست‌وجو انجام نمی‌دهد.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت", callback_data="home")]])
+        )
+    elif data == "help":
+        await query.edit_message_text(
+            "/panel پنل اصلی\n/status وضعیت\n/draft متن ثبت پیش‌نویس\n"
+            "/pending فهرست پیش‌نویس‌ها\n/approve شناسه انتشار با تأیید\n"
+            "/cancel شناسه لغو پیش‌نویس\n/search عبارت (فعلاً غیرفعال)",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت", callback_data="home")]])
+        )
 
 
 async def draft_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update):
         return
+    if not settings["drafts_enabled"]:
+        await update.effective_message.reply_text("ثبت پیش‌نویس از پنل تنظیمات غیرفعال است.")
+        return
     content = " ".join(context.args).strip()
     if not content:
-        await update.effective_message.reply_text(
-            "متن پیش‌نویس را بعد از دستور بنویسید.\n"
-            "نمونه: /draft متن اطلاعیه"
-        )
+        await update.effective_message.reply_text("متن را بعد از دستور بنویسید: /draft متن اطلاعیه")
         return
-
     draft_id = next(draft_counter)
-    pending_drafts[draft_id] = {
-        "text": content,
-        "created_by": update.effective_user.id,
-    }
+    pending_drafts[draft_id] = {"text": content, "created_by": update.effective_user.id}
     await update.effective_message.reply_text(
-        f"پیش‌نویس شماره {draft_id} ثبت شد.\n"
-        "هنوز منتشر نشده است. برای انتشار، دستور تأیید را جداگانه بفرستید:\n"
-        f"/approve {draft_id}"
+        f"پیش‌نویس شماره {draft_id} ثبت شد؛ هنوز منتشر نشده است.\n"
+        f"برای انتشار پس از فعال بودن مجوز انتشار: /approve {draft_id}"
     )
 
 
@@ -147,11 +246,9 @@ async def pending_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not pending_drafts:
         await update.effective_message.reply_text("پیش‌نویسِ در انتظار وجود ندارد.")
         return
-
     lines = ["پیش‌نویس‌های در انتظار تأیید:"]
     for draft_id, item in pending_drafts.items():
-        preview = item["text"].replace("\n", " ")[:180]
-        lines.append(f"#{draft_id}: {preview}")
+        lines.append(f"#{draft_id}: {item['text'].replace(chr(10), ' ')[:180]}")
     await update.effective_message.reply_text("\n".join(lines))
 
 
@@ -161,18 +258,17 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args or not context.args[0].isdigit():
         await update.effective_message.reply_text("شناسه را مشخص کنید: /approve شناسه")
         return
-    if not CHANNEL_ID:
-        await update.effective_message.reply_text(
-            "انتشار انجام نشد؛ متغیر CHANNEL_ID در تنظیمات Render ثبت نشده است."
-        )
+    if not settings["publishing_enabled"]:
+        await update.effective_message.reply_text("انتشار در تنظیمات پنل خاموش است. ابتدا آن را فعال کنید.")
         return
-
+    if not CHANNEL_ID:
+        await update.effective_message.reply_text("انتشار انجام نشد؛ CHANNEL_ID در تنظیمات Render ثبت نشده است.")
+        return
     draft_id = int(context.args[0])
     item = pending_drafts.get(draft_id)
     if not item:
         await update.effective_message.reply_text("این پیش‌نویس وجود ندارد یا قبلاً تعیین تکلیف شده است.")
         return
-
     try:
         sent = await context.bot.send_message(chat_id=CHANNEL_ID, text=item["text"])
     except Exception:
@@ -181,11 +277,9 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "انتشار ناموفق بود. دسترسی ربات به کانال و CHANNEL_ID را بررسی کنید؛ پیش‌نویس حفظ شد."
         )
         return
-
     del pending_drafts[draft_id]
     await update.effective_message.reply_text(
-        f"پیش‌نویس شماره {draft_id} با تأیید مدیر منتشر شد.\n"
-        f"شناسه پیام: {sent.message_id}"
+        f"پیش‌نویس شماره {draft_id} با تأیید مدیر منتشر شد. شناسه پیام: {sent.message_id}"
     )
 
 
@@ -208,9 +302,11 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.effective_message.reply_text("عبارت جست‌وجو را وارد کنید: /search عبارت")
         return
+    if not settings["search_enabled"]:
+        await update.effective_message.reply_text("جست‌وجو در پنل تنظیمات خاموش است.")
+        return
     await update.effective_message.reply_text(
-        "درخواست جست‌وجو دریافت شد، اما موتور جست‌وجوی خارجی هنوز به ربات متصل نیست. "
-        "هیچ جست‌وجویی انجام نشد."
+        "موتور جست‌وجو هنوز متصل نشده است؛ هیچ جست‌وجویی انجام نشد."
     )
 
 
@@ -218,10 +314,7 @@ def build_application() -> Application:
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is not configured.")
     if not ADMIN_IDS:
-        logger.error(
-            "ADMIN_IDS is empty. The bot will start in locked mode; no user can access admin commands."
-        )
-
+        logger.error("ADMIN_IDS is empty; bot remains locked to all users.")
     application = ApplicationBuilder().token(BOT_TOKEN).build()
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
@@ -232,6 +325,7 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("approve", approve_command))
     application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CommandHandler("search", search_command))
+    application.add_handler(CallbackQueryHandler(callback_handler))
     return application
 
 
