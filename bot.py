@@ -3,7 +3,7 @@ import logging
 import os
 from itertools import count
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -20,8 +20,11 @@ DATA_DIR = Path(os.getenv("BOT_DATA_DIR", "."))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = DATA_DIR / "bot_settings.json"
 
+def parse_admin_ids(raw_value):
+    return {int(value.strip()) for value in raw_value.split(",") if value.strip().isdigit()}
+
 raw_admin_ids = os.getenv("ADMIN_IDS", "")
-ADMIN_IDS = {int(v.strip()) for v in raw_admin_ids.split(",") if v.strip().isdigit()}
+ADMIN_IDS = parse_admin_ids(raw_admin_ids)
 
 DEFAULT_SETTINGS = {
     "drafts_enabled": True,
@@ -52,6 +55,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 pending_drafts = {}
 draft_counter = count(1)
+service_ready = Event()
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -59,10 +63,16 @@ class HealthHandler(BaseHTTPRequestHandler):
         if self.path not in ("/", "/health"):
             self.send_error(404)
             return
+        if not service_ready.is_set():
+            self.send_response(503)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"Rah-e-Hagh Bot is starting")
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"Rah-e-Hagh Bot is running")
+        self.wfile.write(b"Rah-e-Hagh Bot is ready")
 
     def log_message(self, format, *args):
         pass
@@ -80,7 +90,8 @@ def is_admin(update: Update) -> bool:
 
 
 async def admin_only(update: Update) -> bool:
-    if is_admin(update):
+    chat = update.effective_chat
+    if is_admin(update) and chat and chat.type == "private":
         return True
     logger.warning(
         "Unauthorized command attempt. user_id=%s",
@@ -165,7 +176,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query:
         return
-    if query.from_user.id not in ADMIN_IDS:
+    if query.from_user.id not in ADMIN_IDS or not query.message or query.message.chat.type != "private":
         await query.answer("دسترسی مجاز نیست.", show_alert=True)
         return
     await query.answer()
@@ -310,12 +321,18 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def verify_telegram_connection(application: Application) -> None:
+    identity = await application.bot.get_me()
+    logger.info("Telegram connection verified for bot @%s", identity.username)
+    service_ready.set()
+
+
 def build_application() -> Application:
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is not configured.")
     if not ADMIN_IDS:
-        logger.error("ADMIN_IDS is empty; bot remains locked to all users.")
-    application = ApplicationBuilder().token(BOT_TOKEN).build()
+        raise RuntimeError("ADMIN_IDS is missing or invalid; add a numeric Telegram user ID.")
+    application = ApplicationBuilder().token(BOT_TOKEN).post_init(verify_telegram_connection).build()
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("panel", panel_command))
