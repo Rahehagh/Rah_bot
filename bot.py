@@ -22,8 +22,16 @@ def first_env(*names, default=""):
 
 
 # Primary names are preferred; provider/legacy aliases are fallbacks.
+def first_int_env(*names, default):
+    for name in names:
+        raw = os.getenv(name, "").strip()
+        if raw.isdigit() and int(raw) > 0:
+            return int(raw)
+    return default
+
+
 BOT_TOKEN = first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
-PORT = int(first_env("PORT", "WEB_PORT", default="10000"))
+PORT = first_int_env("PORT", "WEB_PORT", default=10000)
 INSTITUTE_NAME = "مؤسسه پژوهشی تحقیقاتی راه حق"
 CHANNEL_ID = first_env("CHANNEL_ID", "TELEGRAM_CHANNEL_ID")
 DATA_DIR = Path(first_env("BOT_DATA_DIR", "DATA_DIR", default="."))
