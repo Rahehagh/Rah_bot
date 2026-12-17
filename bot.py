@@ -405,7 +405,7 @@ async def admin_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     history.append({"role": "user", "content": update.effective_message.text})
     try:
         # Keep the system instruction while limiting the conversation context.
-        context_messages = [history[0]] + history[-12:]
+        context_messages = [history[0]] + history[1:][-12:]
         answer = await ask_ai(context_messages)
     except Exception:
         logger.exception("Admin AI request failed")
@@ -415,7 +415,7 @@ async def admin_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         )
         return
     history.append({"role": "assistant", "content": answer})
-    admin_chat_histories[user_id] = [history[0]] + history[-12:]
+    admin_chat_histories[user_id] = [history[0]] + history[1:][-12:]
     await update.effective_message.reply_text(answer)
 
 
