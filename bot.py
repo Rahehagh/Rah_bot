@@ -1,6 +1,9 @@
+import asyncio
 import json
 import logging
 import os
+import urllib.error
+import urllib.request
 from itertools import count
 from pathlib import Path
 from threading import Event, Thread
@@ -9,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application, ApplicationBuilder, CallbackQueryHandler,
-    CommandHandler, ContextTypes,
+    CommandHandler, ContextTypes, MessageHandler, filters,
 )
 
 def first_env(*names, default=""):
@@ -31,6 +34,9 @@ def first_int_env(*names, default):
 
 
 BOT_TOKEN = first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
+AI_API_KEY = first_env("OPENAI_API_KEY", "AI_API_KEY")
+AI_BASE_URL = first_env("OPENAI_BASE_URL", default="https://api.openai.com/v1").rstrip("/")
+AI_MODEL = first_env("OPENAI_MODEL", default="gpt-4o-mini")
 PORT = first_int_env("PORT", "WEB_PORT", default=10000)
 INSTITUTE_NAME = "مؤسسه پژوهشی تحقیقاتی راه حق"
 CHANNEL_ID = first_env("CHANNEL_ID", "TELEGRAM_CHANNEL_ID")
@@ -80,6 +86,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 pending_drafts = {}
+admin_chat_histories = {}
 draft_counter = count(1)
 service_ready = Event()
 
@@ -347,6 +354,89 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def ask_ai(messages):
+    """Call an OpenAI-compatible chat-completions endpoint without exposing credentials."""
+    if not AI_API_KEY:
+        raise RuntimeError("کلید هوش مصنوعی تنظیم نشده است. متغیر OPENAI_API_KEY را در محیط سرور ثبت کنید.")
+    payload = json.dumps({
+        "model": AI_MODEL,
+        "messages": messages,
+        "temperature": 0.4,
+        "max_tokens": 900,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"{AI_BASE_URL}/chat/completions",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {AI_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    def send_request():
+        with urllib.request.urlopen(request, timeout=45) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    result = await asyncio.to_thread(send_request)
+    return result["choices"][0]["message"]["content"].strip()
+
+
+SYSTEM_PROMPT = (
+    "تو دستیار پژوهشی مؤسسه پژوهشی تحقیقاتی راه حق هستی. "
+    "به فارسی روشن، محترمانه و دقیق پاسخ بده. "
+    "میان واقعیتِ تأییدشده، فرضیه و دیدگاه پژوهشی تفاوت بگذار. "
+    "ادعای تشخیص یا درمان پزشکی قطعی نکن و در موضوعات سلامت توصیه به جایگزینی پزشک نده. "
+    "هیچ مطلبی را منتشر نکن و هیچ اقدام بیرونی را انجام‌شده جلوه نده."
+)
+
+
+async def admin_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Free-form AI chat is available only to authorized admins in private chat."""
+    if not is_admin(update) or not update.effective_chat or update.effective_chat.type != "private":
+        return
+    if not AI_API_KEY:
+        await update.effective_message.reply_text(
+            "گفت‌وگوی هوشمند هنوز فعال نشده است؛ مدیر می‌تواند پس از ثبت OPENAI_API_KEY در تنظیمات امن سرور دوباره امتحان کند."
+        )
+        return
+    user_id = update.effective_user.id
+    history = admin_chat_histories.setdefault(user_id, [{"role": "system", "content": SYSTEM_PROMPT}])
+    history.append({"role": "user", "content": update.effective_message.text})
+    try:
+        answer = await ask_ai(history[-13:])
+    except Exception:
+        logger.exception("Admin AI request failed")
+        history.pop()
+        await update.effective_message.reply_text(
+            "ارتباط با سرویس هوش مصنوعی ناموفق بود. تنظیمات کلید، مدل و نشانی سرویس را بررسی کنید."
+        )
+        return
+    history.append({"role": "assistant", "content": answer})
+    admin_chat_histories[user_id] = [history[0]] + history[-12:]
+    await update.effective_message.reply_text(answer)
+
+
+async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Members get a response only when they explicitly invoke /ask."""
+    prompt = " ".join(context.args).strip()
+    if not prompt:
+        await update.effective_message.reply_text("برای فراخوانی صریح دستیار بنویسید: /ask پرسش شما")
+        return
+    if not AI_API_KEY:
+        await update.effective_message.reply_text("سرویس هوش مصنوعی هنوز پیکربندی نشده است.")
+        return
+    try:
+        answer = await ask_ai([
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ])
+        await update.effective_message.reply_text(answer)
+    except Exception:
+        logger.exception("Explicit member AI request failed")
+        await update.effective_message.reply_text("فعلاً پاسخ‌گویی هوشمند در دسترس نیست. کمی بعد دوباره تلاش کنید.")
+
+
 async def verify_telegram_connection(application: Application) -> None:
     identity = await application.bot.get_me()
     logger.info("Telegram connection verified for bot @%s", identity.username)
@@ -368,6 +458,8 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("approve", approve_command))
     application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CommandHandler("search", search_command))
+    application.add_handler(CommandHandler("ask", ask_command))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, admin_chat_handler))
     application.add_handler(CallbackQueryHandler(callback_handler))
     return application
 
