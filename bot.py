@@ -404,7 +404,9 @@ async def admin_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     history = admin_chat_histories.setdefault(user_id, [{"role": "system", "content": SYSTEM_PROMPT}])
     history.append({"role": "user", "content": update.effective_message.text})
     try:
-        answer = await ask_ai(history[-13:])
+        # Keep the system instruction while limiting the conversation context.
+        context_messages = [history[0]] + history[-12:]
+        answer = await ask_ai(context_messages)
     except Exception:
         logger.exception("Admin AI request failed")
         history.pop()
