@@ -2,7 +2,7 @@ name: Bot quality checks
 
 on:
   push:
-    branches: [main, hardening/provider-alignment]
+    branches: [main, hardening/provider-alignment, hardening/rah-e-hagh-production]
   pull_request:
     branches: [main]
 
