@@ -117,9 +117,14 @@ class SecretRedactingFormatter(logging.Formatter):
 
     def format(self, record):
         rendered = super().format(record)
-        return re.sub(
+        rendered = re.sub(
             r"(?i)(?:bot)?\d{7,12}:[A-Za-z0-9_-]{25,}",
             "[REDACTED_TELEGRAM_TOKEN]",
+            rendered,
+        )
+        return re.sub(
+            r"(?i)(The token `)[^\`]+(\` was rejected)",
+            r"\1[REDACTED_TELEGRAM_TOKEN]\2",
             rendered,
         )
 
