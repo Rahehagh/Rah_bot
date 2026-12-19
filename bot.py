@@ -588,7 +588,13 @@ async def callback_handler(update, context):
     query = update.callback_query
     if not query:
         return
-    if query.from_user.id not in ADMIN_IDS or not query.message or query.message.chat.type != "private":
+    callback_user_id = query.from_user.id if query.from_user else None
+    callback_chat_type = query.message.chat.type if query.message else "inline_or_missing"
+    if callback_user_id not in ADMIN_IDS or callback_chat_type != "private":
+        logger.warning(
+            "Rejected callback: user_id=%s chat_type=%s configured_admin_count=%s callback_data=%s",
+            callback_user_id, callback_chat_type, len(ADMIN_IDS), query.data,
+        )
         await query.answer("دسترسی مجاز نیست.", show_alert=True)
         return
     await query.answer()
