@@ -58,7 +58,6 @@ ADMIN_IDS = load_admin_ids()
 DEFAULT_SETTINGS = {
     "drafts_enabled": True,
     "publishing_enabled": False,
-    "search_enabled": False,
     "member_auto_reply": False,
     "auto_publish": False,
 }
