@@ -2,7 +2,7 @@ name: Bot quality checks
 
 on:
   push:
-    branches: [main, hardening/provider-alignment, hardening/rah-e-hagh-production]
+    branches: [main, hardening/provider-alignment, hardening/rah-e-hagh-production, feature/telegram-control-center-v1]
   pull_request:
     branches: [main]
 
