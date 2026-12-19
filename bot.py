@@ -2,8 +2,7 @@ import asyncio
 import json
 import logging
 import os
-import re
-import urllib.error
+import time
 import urllib.request
 from itertools import count
 from pathlib import Path
@@ -73,6 +72,9 @@ if not DESTINATION_IDS:
     if legacy_channel:
         DESTINATION_IDS = {legacy_channel}
 MONITORED_CHAT_IDS = parse_ids(first_env("MONITORED_CHAT_IDS", "ARCHIVE_CHAT_IDS"))
+MONITORED_NUMERIC_CHAT_IDS = {int(value) for value in MONITORED_CHAT_IDS if value.lstrip("-").isdigit()}
+MEMBER_ASK_COOLDOWN_SECONDS = 15
+last_member_ask_at = {}
 
 DEFAULT_SETTINGS = {
     "drafts_enabled": True,
@@ -463,6 +465,16 @@ async def ask_command(update, context):
     if not prompt:
         await update.effective_message.reply_text("برای فراخوانی صریح بنویسید: /ask پرسش شما")
         return
+    if len(prompt) > 3000:
+        await update.effective_message.reply_text("پرسش خیلی طولانی است؛ لطفاً آن را کوتاه‌تر از ۳۰۰۰ نویسه کنید.")
+        return
+    user_id = update.effective_user.id if update.effective_user else 0
+    now = time.monotonic()
+    previous = last_member_ask_at.get(user_id, 0)
+    if now - previous < MEMBER_ASK_COOLDOWN_SECONDS:
+        await update.effective_message.reply_text("برای جلوگیری از استفاده ناخواسته، کمی صبر کنید و دوباره بفرستید.")
+        return
+    last_member_ask_at[user_id] = now
     if not AI_API_KEY:
         await update.effective_message.reply_text("سرویس هوش مصنوعی هنوز پیکربندی نشده است.")
         return
@@ -480,6 +492,9 @@ async def admin_chat_handler(update, context):
         return
     message = update.effective_message
     if not message or not message.text:
+        return
+    if len(message.text) > 4000:
+        await message.reply_text("پیام خیلی طولانی است؛ لطفاً آن را کوتاه‌تر از ۴۰۰۰ نویسه کنید.")
         return
     if not AI_API_KEY:
         await message.reply_text("برای فعال‌سازی گفت‌وگوی هوشمند، OPENAI_API_KEY را در Render ثبت کنید.")
@@ -723,9 +738,9 @@ def build_application():
     application.add_handler(CommandHandler("archive", archive_command))
     application.add_handler(CommandHandler("destinations", destinations_command))
     application.add_handler(CommandHandler("clear", clear_command))
-    if MONITORED_CHAT_IDS:
+    if MONITORED_NUMERIC_CHAT_IDS:
         application.add_handler(MessageHandler(
-            filters.Chat(chat_id=[int(value) for value in MONITORED_CHAT_IDS if value.lstrip("-").isdigit()]) & (filters.TEXT | filters.CAPTION),
+            filters.Chat(chat_id=list(MONITORED_NUMERIC_CHAT_IDS)) & (filters.TEXT | filters.CAPTION),
             archive_handler,
         ))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_router))
