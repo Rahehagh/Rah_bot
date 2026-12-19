@@ -339,7 +339,7 @@ async def cancel_command(update, context):
     draft_id = int(context.args[0])
     item = pending_drafts.get(draft_id)
     if not item or item.get("status", "pending") != "pending":
-        await message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
+        await update.effective_message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
         return
     item["status"] = "cancelled"
     item["cancelled_by"] = update.effective_user.id
