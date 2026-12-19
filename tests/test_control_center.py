@@ -37,3 +37,21 @@ class EnvironmentParsingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CancelCommandRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_unknown_draft_replies_without_name_error(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import bot
+
+        reply = AsyncMock()
+        update = SimpleNamespace(
+            effective_message=SimpleNamespace(reply_text=reply),
+            effective_user=SimpleNamespace(id=123),
+        )
+        context = SimpleNamespace(args=["987654321"], user_data={})
+        with patch("bot.admin_only", return_value=True):
+            await bot.cancel_command(update, context)
+
+        reply.assert_awaited_once_with("پیش‌نویس منتظر با این شناسه پیدا نشد.")
