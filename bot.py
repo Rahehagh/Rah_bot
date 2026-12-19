@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import urllib.request
 from itertools import count
@@ -111,10 +112,26 @@ ai_histories = load_mapping(HISTORY_FILE)
 draft_counter = count(max(pending_drafts.keys(), default=0) + 1)
 service_ready = Event()
 
-logging.basicConfig(
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO,
-)
+class SecretRedactingFormatter(logging.Formatter):
+    """Prevent Telegram bot tokens in API URLs or exception text from reaching logs."""
+
+    def format(self, record):
+        rendered = super().format(record)
+        return re.sub(
+            r"(?i)(?:bot)?\\d{7,12}:[A-Za-z0-9_-]{25,}",
+            "[REDACTED_TELEGRAM_TOKEN]",
+            rendered,
+        )
+
+
+LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+logging.basicConfig(format=LOG_FORMAT, level=logging.INFO)
+for handler in logging.getLogger().handlers:
+    handler.setFormatter(SecretRedactingFormatter(LOG_FORMAT))
+
+# httpx logs full Telegram API URLs at INFO level; suppress those request lines.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
