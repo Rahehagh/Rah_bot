@@ -12,6 +12,8 @@ from telegram.ext import (
     CommandHandler, ContextTypes,
 )
 
+from storage import atomic_write_json, load_json
+
 def first_env(*names, default=""):
     """Return the first non-empty environment value, in documented priority order."""
     for name in names:
@@ -37,6 +39,7 @@ CHANNEL_ID = first_env("CHANNEL_ID", "TELEGRAM_CHANNEL_ID")
 DATA_DIR = Path(first_env("BOT_DATA_DIR", "DATA_DIR", default="."))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = DATA_DIR / "bot_settings.json"
+DRAFTS_FILE = DATA_DIR / "pending_drafts.json"
 
 def parse_admin_ids(raw_value):
     return {int(value.strip()) for value in raw_value.split(",") if value.strip().isdigit()}
@@ -60,27 +63,37 @@ DEFAULT_SETTINGS = {
     "auto_publish": False,
 }
 settings = DEFAULT_SETTINGS.copy()
-try:
-    if SETTINGS_FILE.exists():
-        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        for key in ("drafts_enabled", "publishing_enabled", "search_enabled"):
-            if isinstance(saved.get(key), bool):
-                settings[key] = saved[key]
-except Exception:
-    logging.exception("Could not load settings; safe defaults will be used.")
+saved_settings = load_json(SETTINGS_FILE, {})
+for key in ("drafts_enabled", "publishing_enabled"):
+    if isinstance(saved_settings.get(key), bool):
+        settings[key] = saved_settings[key]
+
 
 def save_settings():
-    SETTINGS_FILE.write_text(
-        json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    atomic_write_json(SETTINGS_FILE, settings)
+
+
+def load_pending_drafts():
+    saved = load_json(DRAFTS_FILE, {})
+    if not isinstance(saved, dict):
+        return {}
+    drafts = {}
+    for key, value in saved.items():
+        if str(key).isdigit() and isinstance(value, dict) and isinstance(value.get("text"), str):
+            drafts[int(key)] = value
+    return drafts
+
+
+def save_pending_drafts():
+    atomic_write_json(DRAFTS_FILE, {str(key): value for key, value in pending_drafts.items()})
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
-pending_drafts = {}
-draft_counter = count(1)
+pending_drafts = load_pending_drafts()
+draft_counter = count(max(pending_drafts.keys(), default=0) + 1)
 service_ready = Event()
 
 
@@ -143,7 +156,6 @@ def settings_keyboard():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(f"ثبت پیش‌نویس: {mark('drafts_enabled')}", callback_data="toggle:drafts_enabled")],
         [InlineKeyboardButton(f"انتشار با تأیید مدیر: {mark('publishing_enabled')}", callback_data="toggle:publishing_enabled")],
-        [InlineKeyboardButton(f"موتور جست‌وجو: {mark('search_enabled')}", callback_data="toggle:search_enabled")],
         [InlineKeyboardButton("⬅️ بازگشت به پنل", callback_data="home")],
     ])
 
@@ -158,9 +170,10 @@ def status_text():
         f"پیش‌نویس‌های در انتظار: {len(pending_drafts)}\n"
         f"ثبت پیش‌نویس: {'روشن' if settings['drafts_enabled'] else 'خاموش'}\n"
         f"انتشار پس از تأیید: {'روشن' if settings['publishing_enabled'] else 'خاموش'}\n"
+        "جست‌وجو: هنوز به موتور جست‌وجو متصل نیست\n"
         "پاسخ‌گویی خودکار به اعضا: همیشه خاموش\n"
         "انتشار خودکار: همیشه خاموش\n"
-        "توجه: پیش‌نویس‌ها فعلاً در حافظه‌اند و با راه‌اندازی مجدد پاک می‌شوند."
+        "پیش‌نویس‌ها در فایل داده ذخیره می‌شوند؛ برای ماندگاری پس از استقرار، دیسک پایدار Render لازم است."
     )
 
 
@@ -222,7 +235,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif data.startswith("toggle:"):
         key = data.split(":", 1)[1]
-        if key in ("drafts_enabled", "publishing_enabled", "search_enabled"):
+        if key in ("drafts_enabled", "publishing_enabled"):
             settings[key] = not settings[key]
             save_settings()
             await query.edit_message_reply_markup(reply_markup=settings_keyboard())
@@ -271,6 +284,7 @@ async def draft_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     draft_id = next(draft_counter)
     pending_drafts[draft_id] = {"text": content, "created_by": update.effective_user.id}
+    save_pending_drafts()
     await update.effective_message.reply_text(
         f"پیش‌نویس شماره {draft_id} ثبت شد؛ هنوز منتشر نشده است.\n"
         f"برای انتشار پس از فعال بودن مجوز انتشار: /approve {draft_id}"
@@ -315,6 +329,7 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
     del pending_drafts[draft_id]
+    save_pending_drafts()
     await update.effective_message.reply_text(
         f"پیش‌نویس شماره {draft_id} با تأیید مدیر منتشر شد. شناسه پیام: {sent.message_id}"
     )
@@ -330,6 +345,7 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if pending_drafts.pop(draft_id, None) is None:
         await update.effective_message.reply_text("پیش‌نویس پیدا نشد.")
     else:
+        save_pending_drafts()
         await update.effective_message.reply_text(f"پیش‌نویس شماره {draft_id} لغو شد.")
 
 
