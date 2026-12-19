@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from bot import first_env, first_int_env, load_admin_ids, parse_admin_ids
+from bot import SecretRedactingFormatter, first_env, first_int_env, load_admin_ids, parse_admin_ids
 
 
 class AdminIdParsingTests(unittest.TestCase):
@@ -40,6 +40,18 @@ class EnvironmentFallbackTests(unittest.TestCase):
     def test_invalid_ports_use_default(self):
         with patch.dict(os.environ, {"PORT": "-1", "WEB_PORT": "0"}, clear=True):
             self.assertEqual(first_int_env("PORT", "WEB_PORT", default=10000), 10000)
+
+
+class SecretRedactionTests(unittest.TestCase):
+    def test_telegram_token_is_redacted_from_log_messages(self):
+        import logging
+
+        token = "bot1234567890:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890abcdefghijk"
+        formatter = SecretRedactingFormatter("%(message)s")
+        record = logging.LogRecord("test", logging.ERROR, "", 1, f"Request failed for https://api.telegram.org/{token}/getMe", (), None)
+        rendered = formatter.format(record)
+        self.assertNotIn(token, rendered)
+        self.assertIn("[REDACTED_TELEGRAM_TOKEN]", rendered)
 
 
 if __name__ == "__main__":
