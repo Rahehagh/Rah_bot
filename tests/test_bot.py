@@ -53,6 +53,16 @@ class SecretRedactionTests(unittest.TestCase):
         self.assertNotIn(token, rendered)
         self.assertIn("[REDACTED_TELEGRAM_TOKEN]", rendered)
 
+    def test_malformed_token_value_is_redacted_from_invalid_token_error(self):
+        import logging
+
+        token = "f338f4ab897d5518e2f21c5bc1852adb"
+        formatter = SecretRedactingFormatter("%(message)s")
+        record = logging.LogRecord("test", logging.ERROR, "", 1, f"The token `{token}` was rejected by the server.", (), None)
+        rendered = formatter.format(record)
+        self.assertNotIn(token, rendered)
+        self.assertIn("[REDACTED_TELEGRAM_TOKEN]", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
