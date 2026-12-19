@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: shoore-e-kol-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: MONITORED_CHAT_IDS
+        sync: false
+      - key: PUBLISH_CHAT_IDS
+        sync: false
