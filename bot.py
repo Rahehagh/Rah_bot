@@ -32,7 +32,7 @@ def first_int_env(*names, default):
     return default
 
 
-BOT_TOKEN = first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
+BOT_TOKEN = "".join(first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN").split())
 PORT = first_int_env("PORT", "WEB_PORT", default=10000)
 INSTITUTE_NAME = "مؤسسه پژوهشی تحقیقاتی راه حق"
 CHANNEL_ID = first_env("CHANNEL_ID", "TELEGRAM_CHANNEL_ID")
