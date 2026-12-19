@@ -170,7 +170,7 @@ jobs:
           print("Collection errors:", len(report["errors"]))
           PY
       - name: Upload sanitized diagnostics
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: render-diagnostics
           path: render-diagnostics.json
