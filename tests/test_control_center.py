@@ -2,7 +2,17 @@ import os
 import unittest
 from unittest.mock import patch
 
-from bot import first_int_env, parse_admin_ids, parse_ids, load_admin_ids
+from bot import command_tail, first_int_env, parse_admin_ids, parse_ids, load_admin_ids
+
+
+class CommandTextTests(unittest.TestCase):
+    class Message:
+        def __init__(self, text):
+            self.text = text
+
+    def test_command_tail_preserves_paragraphs(self):
+        message = self.Message("/draft first line\\nsecond line")
+        self.assertEqual(command_tail(message), "first line\\nsecond line")
 
 
 class EnvironmentParsingTests(unittest.TestCase):
