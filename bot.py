@@ -342,7 +342,7 @@ async def cancel_command(update, context):
 async def approve_draft(message, context, draft_id, admin_user_id):
     item = pending_drafts.get(draft_id)
     if not item or item.get("status", "pending") != "pending":
-        await update.effective_message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
+        await message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
         return
     if not settings["publishing_enabled"]:
         await message.reply_text("انتشار با تأیید مدیر خاموش است؛ ابتدا آن را از تنظیمات روشن کنید.")
