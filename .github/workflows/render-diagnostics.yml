@@ -1,4 +1,5 @@
 name: Render diagnostics
+# Supports automatic checks after main updates and manual workflow dispatch.
 
 on:
   workflow_dispatch:
