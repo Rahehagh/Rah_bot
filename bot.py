@@ -354,11 +354,8 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.effective_message.reply_text("عبارت جست‌وجو را وارد کنید: /search عبارت")
         return
-    if not settings["search_enabled"]:
-        await update.effective_message.reply_text("جست‌وجو در پنل تنظیمات خاموش است.")
-        return
     await update.effective_message.reply_text(
-        "موتور جست‌وجو هنوز متصل نشده است؛ هیچ جست‌وجویی انجام نشد."
+        "موتور جست‌وجو هنوز به ربات متصل نشده است؛ هیچ جست‌وجویی انجام نشد."
     )
 
 
