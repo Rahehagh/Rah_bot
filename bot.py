@@ -44,7 +44,15 @@ def load_admin_ids():
 
 
 BOT_TOKEN = "".join(first_env("BOT_TOKEN", "TELEGRAM_BOT_TOKEN").split())
-PORT = int(first_env("PORT", "WEB_PORT", default="10000"))
+def first_int_env(*names, default):
+    for name in names:
+        raw = os.getenv(name, "").strip()
+        if raw.isdigit() and int(raw) > 0:
+            return int(raw)
+    return default
+
+
+PORT = first_int_env("PORT", "WEB_PORT", default=10000)
 INSTITUTE_NAME = "مؤسسه پژوهشی تحقیقاتی راه حق"
 ADMIN_IDS = load_admin_ids()
 DATA_DIR = Path(first_env("BOT_DATA_DIR", "DATA_DIR", default="."))
@@ -323,7 +331,7 @@ async def cancel_command(update, context):
     draft_id = int(context.args[0])
     item = pending_drafts.get(draft_id)
     if not item or item.get("status", "pending") != "pending":
-        await update.effective_message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
+        await message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
         return
     item["status"] = "cancelled"
     item["cancelled_by"] = update.effective_user.id
@@ -331,16 +339,16 @@ async def cancel_command(update, context):
     await update.effective_message.reply_text(f"پیش‌نویس #{draft_id} لغو شد.")
 
 
-async def approve_draft(update, context, draft_id):
+async def approve_draft(message, context, draft_id, admin_user_id):
     item = pending_drafts.get(draft_id)
     if not item or item.get("status", "pending") != "pending":
         await update.effective_message.reply_text("پیش‌نویس منتظر با این شناسه پیدا نشد.")
         return
     if not settings["publishing_enabled"]:
-        await update.effective_message.reply_text("انتشار با تأیید مدیر خاموش است؛ ابتدا آن را از تنظیمات روشن کنید.")
+        await message.reply_text("انتشار با تأیید مدیر خاموش است؛ ابتدا آن را از تنظیمات روشن کنید.")
         return
     if not DESTINATION_IDS:
-        await update.effective_message.reply_text("هیچ مقصد انتشاری تعریف نشده است؛ PUBLISH_CHAT_IDS را در Render تنظیم کنید.")
+        await message.reply_text("هیچ مقصد انتشاری تعریف نشده است؛ PUBLISH_CHAT_IDS را در Render تنظیم کنید.")
         return
     completed = set(item.get("published_to", []))
     failures = []
@@ -355,16 +363,16 @@ async def approve_draft(update, context, draft_id):
             logger.exception("Publishing failed for draft %s to %s", draft_id, destination)
             failures.append(destination)
     if failures:
-        await update.effective_message.reply_text(
+        await message.reply_text(
             f"انتشار کامل نشد. مقصدهای ناموفق: {', '.join(failures)}. "
             "پیش‌نویس حفظ شد و مقصدهای موفق ثبت شدند؛ تکرار فرمان فقط مقصدهای باقی‌مانده را هدف می‌گیرد."
         )
         return
     item["status"] = "published"
-    item["approved_by"] = update.effective_user.id
-    item["published_at"] = update.effective_message.date.isoformat()
+    item["approved_by"] = admin_user_id
+    item["published_at"] = message.date.isoformat()
     save_drafts()
-    await update.effective_message.reply_text(
+    await message.reply_text(
         f"پیش‌نویس #{draft_id} با تأیید شما در {len(completed)} مقصد منتشر شد."
     )
 
@@ -375,7 +383,7 @@ async def approve_command(update, context):
     if not context.args or not context.args[0].isdigit():
         await update.effective_message.reply_text("روش استفاده: /approve شناسه")
         return
-    await approve_draft(update, context, int(context.args[0]))
+    await approve_draft(update.effective_message, context, int(context.args[0]), update.effective_user.id)
 
 
 async def search_web(query):
@@ -606,7 +614,7 @@ async def callback_handler(update, context):
             context.user_data["editing_draft_id"] = draft_id
             await query.message.reply_text(f"متن جدید پیش‌نویس #{draft_id} را بفرستید.")
     elif data.startswith("approve:"):
-        await approve_draft(query.message, context, int(data.split(":", 1)[1]))
+        await approve_draft(query.message, context, int(data.split(":", 1)[1]), query.from_user.id)
     elif data.startswith("cancel:"):
         draft_id = int(data.split(":", 1)[1])
         item = pending_drafts.get(draft_id)
@@ -717,7 +725,7 @@ def build_application():
     application.add_handler(CommandHandler("clear", clear_command))
     if MONITORED_CHAT_IDS:
         application.add_handler(MessageHandler(
-            filters.Chat(chat_id=list(MONITORED_CHAT_IDS)) & (filters.TEXT | filters.CAPTION),
+            filters.Chat(chat_id=[int(value) for value in MONITORED_CHAT_IDS if value.lstrip("-").isdigit()]) & (filters.TEXT | filters.CAPTION),
             archive_handler,
         ))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_router))
