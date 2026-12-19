@@ -11,8 +11,8 @@ class CommandTextTests(unittest.TestCase):
             self.text = text
 
     def test_command_tail_preserves_paragraphs(self):
-        message = self.Message("/draft first line\\nsecond line")
-        self.assertEqual(command_tail(message), "first line\\nsecond line")
+        message = self.Message("/draft first line\nsecond line")
+        self.assertEqual(command_tail(message), "first line\nsecond line")
 
 
 class EnvironmentParsingTests(unittest.TestCase):
