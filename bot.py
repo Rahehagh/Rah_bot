@@ -145,6 +145,11 @@ async def admin_only(update):
     return False
 
 
+def command_tail(message):
+    parts = (message.text or "").split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
 def pending_items():
     return [(draft_id, item) for draft_id, item in sorted(pending_drafts.items())
             if item.get("status", "pending") == "pending"]
@@ -260,7 +265,7 @@ async def draft_command(update, context):
     if not settings["drafts_enabled"]:
         await update.effective_message.reply_text("ثبت پیش‌نویس در تنظیمات خاموش است.")
         return
-    content = " ".join(context.args).strip()
+    content = command_tail(update.effective_message)
     if not content:
         await update.effective_message.reply_text("روش استفاده: /draft متن مطلب")
         return
@@ -295,15 +300,16 @@ async def pending_command(update, context):
 async def edit_command(update, context):
     if not await admin_only(update):
         return
-    if len(context.args) < 1 or not context.args[0].isdigit():
+    parts = (update.effective_message.text or "").split(maxsplit=2)
+    if len(parts) < 2 or not parts[1].isdigit():
         await update.effective_message.reply_text("روش استفاده: /edit شناسه [متن جدید]")
         return
-    draft_id = int(context.args[0])
+    draft_id = int(parts[1])
     item = pending_drafts.get(draft_id)
     if not item or item.get("status", "pending") != "pending":
         await update.effective_message.reply_text("پیش‌نویس در انتظار با این شناسه پیدا نشد.")
         return
-    replacement = " ".join(context.args[1:]).strip()
+    replacement = parts[2].strip() if len(parts) > 2 else ""
     if replacement:
         item["text"] = replacement
         item["updated_by"] = update.effective_user.id
@@ -409,7 +415,7 @@ async def search_web(query):
 async def search_command(update, context):
     if not await admin_only(update):
         return
-    query = " ".join(context.args).strip()
+    query = command_tail(update.effective_message)
     if not query:
         await update.effective_message.reply_text("روش استفاده: /search موضوع موردنظر")
         return
@@ -461,7 +467,7 @@ async def ask_ai(messages):
 
 
 async def ask_command(update, context):
-    prompt = " ".join(context.args).strip()
+    prompt = command_tail(update.effective_message)
     if not prompt:
         await update.effective_message.reply_text("برای فراخوانی صریح بنویسید: /ask پرسش شما")
         return
